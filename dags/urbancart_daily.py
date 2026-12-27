@@ -19,7 +19,7 @@ CONN_ID = "urbancart_dw"
 
 def business_date_for(logical_date: dt.datetime) -> dt.date:
     """T8. The business day that a run loads: the Tashkent date of the logical date, minus 1 day."""
-    raise NotImplementedError("T8: your part")
+    return pendulum.instance(logical_date).in_timezone("Asia/Tashkent").date() - dt.timedelta(days=1)
 
 
 # ---- settings: functions, so the variables are read when a task runs, not when the file is parsed
@@ -55,8 +55,17 @@ def _sales_have_arrived(logical_date, **_) -> bool:
 
 with DAG(
     dag_id="urbancart_daily",
-    # T8: your part. Add schedule, start_date, end_date, catchup, max_active_runs,
-    #     default_args and tags here (the table in TASKS.md).
+    schedule="0 6 * * *",
+    start_date=pendulum.datetime(2026, 12, 2, tz="Asia/Tashkent"),
+    end_date=pendulum.datetime(2026, 12, 15, 6, tz="Asia/Tashkent"),
+    catchup=True,
+    max_active_runs=1,
+    default_args={
+        "owner": "data-team",
+        "retries": 2,
+        "retry_delay": dt.timedelta(minutes=5),
+    },
+    tags=["urbancart"],
 ) as dag:
 
     wait_for_sales = PythonSensor(
