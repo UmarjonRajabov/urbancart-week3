@@ -75,17 +75,17 @@ def transaction(conn):
 def load_sales(conn, business_date: dt.date, batches: dict) -> None:
     """T5. Write sales_lines, rejects and load_audit for this business day. Safe to re-run;
     one transaction."""
-    lines, rejects, audit = [], [], []
-    for store_id, b in sorted(batches.items()):
-        for r in b.rows:
-            lines.append((business_date, store_id, r["receipt_id"], r["line_no"], r["sold_at"], r["sku"],
-                          r["qty"], r["unit_price"], r["discount"], r["amount"], r["payment"]))
-        for line_number, reason in b.rejects:
-            rejects.append((business_date, store_id, b.file_name, line_number, reason))
-        audit.append((business_date, store_id, b.file_name, b.rows_read,
-                      len(b.rows), len(b.rejects), b.duplicates))
+    with transaction(conn) as cur:                 # everything is inside: any error rolls back
+        lines, rejects, audit = [], [], []
+        for store_id, b in sorted(batches.items()):
+            for r in b.rows:
+                lines.append((business_date, store_id, r["receipt_id"], r["line_no"], r["sold_at"], r["sku"],
+                              r["qty"], r["unit_price"], r["discount"], r["amount"], r["payment"]))
+            for line_number, reason in b.rejects:
+                rejects.append((business_date, store_id, b.file_name, line_number, reason))
+            audit.append((business_date, store_id, b.file_name, b.rows_read,
+                          len(b.rows), len(b.rejects), b.duplicates))
 
-    with transaction(conn) as cur:
         # Delete the whole day, then insert it again: a re-run gives the same result as one run.
         cur.execute("DELETE FROM urbancart.sales_lines WHERE business_date = %s", (business_date,))
         cur.execute("DELETE FROM urbancart.rejects WHERE business_date = %s", (business_date,))
@@ -137,3 +137,10 @@ def check_quality(conn, business_date: dt.date, max_reject_rate: float) -> list[
     return [f"HIGH_REJECTS:{store_id}"
             for store_id, rows_read, rows_rejected in sorted(stores)
             if rows_read > 0 and rows_rejected / rows_read > max_reject_rate]
+
+
+def unpublish_day(conn, business_date: dt.date) -> None:
+    """Remove a day from the mart. A day that fails the quality gate must not stay published
+    (DATASET.md §4), even if an earlier run of the same day had passed."""
+    with transaction(conn) as cur:
+        cur.execute("DELETE FROM urbancart.daily_store_sales WHERE business_date = %s", (business_date,))

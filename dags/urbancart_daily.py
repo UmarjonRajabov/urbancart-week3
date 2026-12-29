@@ -39,6 +39,12 @@ def max_reject_rate() -> float:
     return float(Variable.get("urbancart_max_reject_rate", default="0.05"))
 
 
+def report_path(day: dt.date):
+    """<reports dir>/<business date>.json"""
+    from pathlib import Path
+    return Path(reports_dir()) / f"{day.isoformat()}.json"
+
+
 def warehouse_connection():
     """A context manager that gives a database connection and always closes it."""
     from contextlib import closing
@@ -103,6 +109,9 @@ with DAG(
         day = business_date_for(logical_date)
         with warehouse_connection() as conn:
             problems = warehouse.check_quality(conn, day, max_reject_rate())
+            if problems:                           # an earlier good run may have published this day
+                warehouse.unpublish_day(conn, day)
+                report_path(day).unlink(missing_ok=True)
         if problems:                               # fails at once: a retry can't fix bad data
             raise AirflowFailException(f"Quality check failed for {day}: {', '.join(problems)}")
 
@@ -115,14 +124,13 @@ with DAG(
     @task
     def write_report(logical_date=None) -> str:
         import json
-        from pathlib import Path
 
         from urbancart import files, report
         day, landing = business_date_for(logical_date), landing_dir()
         with warehouse_connection() as conn:
             content = report.build_report(conn, day, files.expected_stores(landing, day),
                                           files.list_sales_files(landing, day))
-        path = Path(reports_dir()) / f"{day.isoformat()}.json"
+        path = report_path(day)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
         return str(path)
